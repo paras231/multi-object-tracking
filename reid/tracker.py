@@ -55,9 +55,9 @@ class ReIDTracker:
         self.links = {}  # ByteTrack id -> _Link
         self.matches = []  # (frame, person id, similarity) for each reused ID
 
-    def update(self, frame, boxes, scores, class_ids=None):
+    def update(self, frame, boxes, scores, class_ids=None, warp=None):
         """Process one frame. Returns [(person_id or None while pending, track)]."""
-        tracks = self.tracker.update(boxes, scores, class_ids)
+        tracks = self.tracker.update(boxes, scores, class_ids, warp)
         now = self.tracker.frame_id
 
         alive = {t.track_id for t in self.tracker.tracks}
