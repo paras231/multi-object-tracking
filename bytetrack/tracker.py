@@ -36,10 +36,12 @@ class Track:
         w = a * h
         return np.array([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2])
 
-    def predict(self):
+    def predict(self, warp=None):
         if self.state is TrackState.LOST:
             self.mean[7] = 0  # don't let an unseen box keep growing/shrinking
         self.mean, self.cov = kf.predict(self.mean, self.cov)
+        if warp is not None:
+            self.mean, self.cov = kf.warp(self.mean, self.cov, warp)
 
     def update(self, box, score, frame_id):
         self.mean, self.cov = kf.update(self.mean, self.cov, _to_xyah(box))
@@ -76,10 +78,11 @@ class ByteTracker:
         self.frame_id = 0
         self._next_id = 1
 
-    def update(self, boxes, scores, class_ids=None):
+    def update(self, boxes, scores, class_ids=None, warp=None):
         """Process one frame. Call it for every frame, even with no detections.
 
         boxes: (N, 4) as [x1, y1, x2, y2]; scores: (N,); class_ids: (N,), optional.
+        warp: 2x3 camera motion since the last frame, from CameraMotion, optional.
         Returns the tracks matched in this frame.
         """
         self.frame_id += 1
@@ -98,7 +101,7 @@ class ByteTracker:
         low = np.flatnonzero(valid & (scores >= self.low_thresh) & (scores < self.track_thresh))
 
         for track in self.tracks:
-            track.predict()
+            track.predict(warp)
         confirmed = [t for t in self.tracks if t.state is not TrackState.UNCONFIRMED]
         unconfirmed = [t for t in self.tracks if t.state is TrackState.UNCONFIRMED]
 

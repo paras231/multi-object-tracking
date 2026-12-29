@@ -32,6 +32,18 @@ def predict(mean, cov):
     return F @ mean, F @ cov @ F.T + np.diag(std**2)
 
 
+def warp(mean, cov, matrix):
+    """Move the state along with the camera. matrix: 2x3 shift/rotation/zoom."""
+    rotation, shift = matrix[:, :2], matrix[:, 2]
+    zoom = np.sqrt(abs(np.linalg.det(rotation)))
+    T = np.eye(8)
+    T[:2, :2] = T[4:6, 4:6] = rotation  # center and its velocity
+    T[3, 3] = T[7, 7] = zoom  # height and its velocity
+    mean = T @ mean
+    mean[:2] += shift
+    return mean, T @ cov @ T.T
+
+
 def update(mean, cov, measurement):
     """Correct the state with a matched detection."""
     p = STD_POSITION * mean[3]

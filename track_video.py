@@ -3,6 +3,7 @@
     uv run --extra video track_video.py --classes 0            # crowd.mp4
     uv run --extra video track_video.py other.mp4 --classes 0
     uv run --extra video track_video.py --classes 0 --reid     # returning people keep their ID
+    uv run --extra video track_video.py match.mp4 --classes 0 --cmc   # moving camera
 """
 
 import argparse
@@ -59,11 +60,17 @@ def main():
                    help="video path, or a webcam index such as 0 (default: crowd.mp4)")
     p.add_argument("-o", "--output",
                    help="default: outputs/tracked.mp4, or outputs/tracked_reid.mp4 with --reid")
-    p.add_argument("--model", default="yolo11n.pt")
+    p.add_argument("--model", default="yolo26s.pt", help="e.g. yolo26s.pt or yolo26m.pt")
+    p.add_argument("--imgsz", type=int, default=640,
+                   help="detector input size; 960 or more helps with small objects")
+    p.add_argument("--start", type=float, default=0, help="skip this many seconds")
+    p.add_argument("--duration", type=float, help="process only this many seconds")
     p.add_argument("--classes", type=int, nargs="*", help="COCO class ids, e.g. 0 = person")
     p.add_argument("--track-thresh", type=float, default=0.5)
     p.add_argument("--match-thresh", type=float, default=0.8)
     p.add_argument("--track-buffer", type=int, default=30)
+    p.add_argument("--cmc", action="store_true",
+                   help="compensate for camera motion (pan, zoom, shake)")
     p.add_argument("--reid", action="store_true",
                    help="recognise returning people by appearance (persons only)")
     p.add_argument("--reid-thresh", type=float, default=0.75,
@@ -79,10 +86,18 @@ def main():
     if not cap.isOpened():
         raise SystemExit(f"Cannot open {args.source}")
     fps = cap.get(cv2.CAP_PROP_FPS) or 30
+    for _ in range(round(args.start * fps)):
+        cap.grab()
+    max_frames = float("inf") if args.duration is None else round(args.duration * fps)
 
     model = YOLO(args.model)
     tracker = ByteTracker(track_thresh=args.track_thresh, match_thresh=args.match_thresh,
                           track_buffer=args.track_buffer, frame_rate=fps)
+    camera = None
+    if args.cmc:
+        from bytetrack.cmc import CameraMotion
+
+        camera = CameraMotion()
     reid = None
     if args.reid:
         from reid import ReIDTracker
@@ -94,17 +109,19 @@ def main():
     show_class = args.classes is None or len(args.classes) != 1
     writer, frames, ids = None, 0, set()
     try:
-        while True:
+        while frames < max_frames:
             ok, frame = cap.read()
             if not ok:
                 break
             # conf must stay low: ByteTrack's second pass needs the weak boxes.
             det = model.predict(frame, conf=tracker.low_thresh, classes=args.classes,
-                                verbose=False)[0].boxes.cpu().numpy()
+                                imgsz=args.imgsz, verbose=False)[0].boxes.cpu().numpy()
+            warp = camera.estimate(frame, det.xyxy) if camera else None
             if reid:
-                tracks = reid.update(frame, det.xyxy, det.conf, det.cls)
+                tracks = reid.update(frame, det.xyxy, det.conf, det.cls, warp)
             else:
-                tracks = [(t.track_id, t) for t in tracker.update(det.xyxy, det.conf, det.cls)]
+                tracks = [(t.track_id, t) for t in
+                          tracker.update(det.xyxy, det.conf, det.cls, warp)]
             ids.update(i for i, _ in tracks if i is not None)
             draw(frame, tracks, model.names, show_class=show_class)
             if writer is None:
@@ -127,6 +144,8 @@ def main():
     if not frames:
         raise SystemExit("No frames could be read")
     print(f"{frames} frames, {len(ids)} track ids -> {args.output}")
+    if camera:
+        print(f"camera motion could not be estimated in {camera.failures} frames")
     if reid:
         print(f"{len(reid.matches)} times a new track was given a known person's ID back")
 
